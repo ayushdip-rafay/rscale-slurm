@@ -1,0 +1,19 @@
+# S1 burst: N single-node clusters created at the same moment, N stepped up to the calibrated limit.
+# Each step runs `repeats` times; everything is deleted and nodes freed between runs.
+name: s1-burst
+profile: burst
+workload: slurm
+node_count: 1
+steps: [sizing]   # 'sizing' = the limit S0 measured (results/*s0*/sizing.json, or --limit N)
+repeats: 2
+settle_s: 120
+poll_s: 5
+max_wait_s: 1800
+baseline: results/          # newest S0 summary.json under results/ (or a path to one)
+thresholds:
+  create_success_rate_min: 0.99
+  unexpected_errors_max: 0
+  time_to_running_p95_vs_baseline_max: 2.0   # p95 at every N <= 2x S0 warm p95
+  knee_factor: 2.0
+  leftovers_max: 0
+  host_restarts_max: 0

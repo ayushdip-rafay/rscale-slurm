@@ -1,0 +1,20 @@
+# S0 baseline: one Slurm cluster through its whole life, nothing else running.
+# create (1 node) -> RUNNING -> calibrate -> scale to 2 -> stop -> start -> delete. Repeat 1 is cold (image pulls).
+name: s0-baseline
+profile: lifecycle
+workload: slurm
+node_count: 1
+scale_to: 2
+repeats: 3
+calibrate: true          # repeat 1: measure the cluster's footprint and write sizing.json
+hold_s: 90               # pause after RUNNING on repeat 1 so calibration can sample metrics
+memory_headroom: 0.2     # keep 20% of VM memory free when computing how many clusters fit
+settle_s: 60
+poll_s: 5
+max_wait_s: 1800
+thresholds:
+  create_success_rate_min: 1.0
+  unexpected_errors_max: 0
+  time_to_running_p95_max_s: 180     # warm repeats only (proposal; agree before relying on it)
+  leftovers_max: 0
+  host_restarts_max: 0

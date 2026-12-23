@@ -1,0 +1,16 @@
+{
+  "id": "0b6c1c8e-0000-4000-8000-000000000001",
+  "type": "CREATE",
+  "state": "SUCCEEDED",
+  "created_at": "2026-12-22T10:00:00Z",
+  "ended_at": "2026-12-22T10:01:30Z",
+  "steps": [
+    {"name": "preflight", "state": "DONE", "attempts": 1, "started_at": "2026-12-22T10:00:04Z", "ended_at": "2026-12-22T10:00:05Z"},
+    {"name": "placement", "state": "DONE", "attempts": 1, "started_at": "2026-12-22T10:00:05Z", "ended_at": "2026-12-22T10:00:10Z"},
+    {"name": "storage", "state": "DONE", "attempts": 2, "started_at": "2026-12-22T10:00:20Z", "ended_at": "2026-12-22T10:00:30Z"},
+    {"name": "slinky-crs", "state": "DONE", "attempts": 1, "started_at": "2026-12-22T10:00:30Z", "ended_at": "2026-12-22T10:00:40Z"},
+    {"name": "identity-render", "state": "DONE", "attempts": 1, "started_at": "2026-12-22T10:00:40Z", "ended_at": "2026-12-22T10:00:42Z"},
+    {"name": "ssh-endpoint", "state": "DONE", "attempts": 1, "started_at": "2026-12-22T10:00:42Z", "ended_at": "2026-12-22T10:00:45Z"},
+    {"name": "await-ready", "state": "DONE", "attempts": 6, "started_at": "2026-12-22T10:00:45Z", "ended_at": "2026-12-22T10:01:30Z"}
+  ]
+}

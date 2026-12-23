@@ -1,0 +1,19 @@
+# S1 ramp: `count` single-node clusters per step at a fixed create rate, stepping the rate up.
+# The sustained rate is the highest one whose p95 time-to-RUNNING stays within knee_factor x the S0 warm p95.
+name: s1-ramp
+profile: ramp
+workload: slurm
+node_count: 1
+count: sizing               # instances per rate step
+intervals_s: [5, 2, 1]      # one create every 5 s, then 2 s, then 1 s
+repeats: 1
+settle_s: 120
+poll_s: 5
+max_wait_s: 1800
+baseline: results/
+thresholds:
+  create_success_rate_min: 0.99
+  unexpected_errors_max: 0
+  knee_factor: 1.5
+  leftovers_max: 0
+  host_restarts_max: 0
