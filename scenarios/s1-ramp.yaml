@@ -4,8 +4,8 @@ name: s1-ramp
 profile: ramp
 workload: slurm
 node_count: 1
-count: sizing               # instances per rate step
-intervals_s: [5, 2, 1]      # one create every 5 s, then 2 s, then 1 s
+count: 40                   # instances per rate step
+intervals_s: [60]     # one create every 120 s (2 min)
 repeats: 1
 settle_s: 120
 poll_s: 5

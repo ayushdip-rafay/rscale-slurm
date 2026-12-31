@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fake ssh for offline S6 tests: runs the remote script (the last argument) locally, with fake squeue/sacct on PATH.
+# A user named *drop* exits after logging in, to exercise "dropped".
+for last; do :; done
+for a; do case "$a" in *@*) target="$a";; esac; done
+case "$target" in *drop*) echo READY; exit 255;; esac
+PATH="$(dirname "$0"):$PATH" exec sh -c "$last"

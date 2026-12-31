@@ -90,7 +90,69 @@ class SlurmAPI:
         r.raise_for_status()
         return r.json().get("items") or []
 
+    def list_users(self, name: str) -> list[dict[str, Any]] | None:
+        """[{username, synced}] on the cluster (None when the list could not be read)."""
+        r = self._get(f"{self.clusters}/{name}/users")
+        if r.status_code >= 300:
+            return None
+        body = r.json()
+        items = body if isinstance(body, list) else (body.get("items") or body.get("users") or [])
+        out = []
+        for u in items:
+            if isinstance(u, str):
+                out.append({"username": u, "synced": True})
+                continue
+            st = u.get("status") or u
+            out.append({"username": u.get("username") or (u.get("spec") or {}).get("username") or st.get("username", ""),
+                        "synced": bool(st.get("synced", u.get("synced", False)))})
+        return out
+
+    def ssh_endpoint(self, name: str) -> str:
+        """The login nodes' host:port from access-info (falls back to the cluster's status)."""
+        for url in (f"{self.clusters}/{name}/access-info", f"{self.clusters}/{name}"):
+            r = self._get(url)
+            if r.status_code < 300:
+                found = _find_key(r.json(), ("ssh_endpoint", "sshEndpoint"))
+                if found:
+                    return str(found)
+        return ""
+
     # --- writes ------------------------------------------------------------------------------
+    def apply_body(self, name: str, add_users: list[dict[str, Any]], node_group: str, node_count: int,
+                   base_user: str, base_key: str) -> dict[str, Any]:
+        """The full desired spec for a declarative apply that adds add_users.
+
+        Apply replaces the whole spec, so anything left out is removed or reset. The body starts from the cluster's
+        current spec when the GET returns one (users kept, node groups and everything else as they are); otherwise
+        from what the suite created (its SKU, one node group, the suite's own user)."""
+        cur = self.get(name) or {}
+        spec = dict(cur.get("spec") or {})
+        if not spec.get("node_groups"):
+            spec["node_groups"] = [{"name": node_group, "node_class": self.node_class, "node_count": node_count}]
+        spec.setdefault("slurmprofile_name", self.sku)
+        existing = [u for u in spec.get("users") or [] if isinstance(u, dict) and u.get("username")]
+        if not existing and base_key:
+            existing = [{"username": base_user, "ssh_public_keys": [base_key]}]
+        have = {u["username"] for u in existing}
+        spec["users"] = existing + [u for u in add_users if u["username"] not in have]
+        return {"apiVersion": "podaas.envmgmt.io/v1", "kind": "SlurmCluster",
+                "metadata": {"name": name, "project": self.project}, "spec": spec}
+
+    def apply(self, body: dict[str, Any]) -> tuple[int, float, str]:
+        """Declarative apply (create or UpdateSlurmCluster): POST to the collection without fail-on-exists.
+        Returns (HTTP status, milliseconds, error text)."""
+        t = time.time()
+        r = self.s.post(self.clusters, json=body, timeout=120, verify=self.verify)
+        ms = (time.time() - t) * 1000
+        err = ""
+        if r.status_code >= 300:
+            try:
+                b = r.json()
+                err = str(b.get("message") or b.get("error") or b) if isinstance(b, dict) else str(b)
+            except ValueError:
+                err = r.text
+        return r.status_code, ms, err[:500]
+
     def delete(self, name: str) -> int:
         r = self.s.delete(f"{self.clusters}/{name}?retain_home=false", timeout=60, verify=self.verify)
         return r.status_code
@@ -108,3 +170,21 @@ class SlurmAPI:
 
 def cluster_name(item: dict[str, Any]) -> str:
     return (item.get("metadata") or {}).get("name") or item.get("name") or ""
+
+
+def _find_key(obj: Any, keys: tuple[str, ...]) -> Any:
+    """First non-empty value under any of keys, anywhere in a JSON document."""
+    if isinstance(obj, dict):
+        for k in keys:
+            if obj.get(k):
+                return obj[k]
+        for v in obj.values():
+            found = _find_key(v, keys)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for v in obj:
+            found = _find_key(v, keys)
+            if found:
+                return found
+    return None

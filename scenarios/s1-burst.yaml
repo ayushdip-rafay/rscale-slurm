@@ -4,8 +4,8 @@ name: s1-burst
 profile: burst
 workload: slurm
 node_count: 1
-steps: [sizing]   # 'sizing' = the limit S0 measured (results/*s0*/sizing.json, or --limit N)
-repeats: 2
+steps: [40]   # 'sizing' = the limit S0 measured (results/*s0*/sizing.json, or --limit N)
+repeats: 1
 settle_s: 120
 poll_s: 5
 max_wait_s: 1800

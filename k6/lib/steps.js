@@ -85,3 +85,59 @@ export function removeAndWait(adapter, tl) {
   phase(tl, 'delete', t0, !w.timedOut);
   return !w.timedOut;
 }
+
+// Seconds to wait for a write to open an operation before treating it as synchronous (or a no-op: a cluster
+// already on the target image, a user change that renders without a ticket).
+const OP_APPEAR_S = Number(__ENV.OP_APPEAR_S || 30);
+
+// One timed day-2 change: send it, wait for the operation it opens (if any) to finish, then for wantState.
+// Returns and records {action, start, end, s, ok, http_status, busy, op_type, op_state, op_id, detail}.
+// Busy refusals are recorded as such (ok=false, busy=true): the caller decides whether one was expected.
+export function change(adapter, tl, actionName, fn, wantState) {
+  const before = adapter.latestOperation(tl.name);
+  const beforeId = before ? before.id : '';
+  const t0 = Date.now();
+  const res = fn();
+  const rec = { action: actionName, start: t0, end: null, s: null, ok: false, http_status: res.status, busy: !!res.busy,
+                op_type: '', op_state: '', op_id: '', detail: '' };
+  if (!res.ok) {
+    rec.detail = `HTTP ${res.status}: ${res.error || ''}`.slice(0, 300);
+    return close(tl, rec);
+  }
+  const tAfter = Date.now();
+  // A new operation shows up within a few seconds when the change runs as a ticket.
+  const appeared = waitFor(() => {
+    const op = adapter.latestOperation(tl.name);
+    return { done: !!op && op.id !== beforeId, op };
+  }, OP_APPEAR_S);
+  let opOk = true;
+  if (!appeared.timedOut && appeared.op) {
+    const w = waitOperation(adapter, tl.name, beforeId);
+    const op = w.op || appeared.op;
+    rec.op_id = op.id; rec.op_type = op.type; rec.op_state = op.state;
+    opOk = !w.timedOut && adapter.isSucceededOp(op);
+    if (!opOk) rec.detail = `op ${op.type} ${w.timedOut ? 'timed out' : op.state} ${op.error || ''}`.slice(0, 300);
+  } else {
+    // No ticket: the change was done when the call returned (the wait for an operation is not part of it).
+    rec.op_type = 'NONE';
+    rec.sync_end = tAfter;
+  }
+  if (wantState) {
+    const st = waitState(adapter, tl.name, [wantState], ['FAILED']);
+    if (st.state !== wantState || st.timedOut) {
+      opOk = false;
+      rec.detail = (rec.detail ? rec.detail + '; ' : '') + `state=${st.state}${st.timedOut ? ' (timed out)' : ''} ${st.detail || ''}`.slice(0, 300);
+    }
+  }
+  rec.ok = opOk;
+  return close(tl, rec);
+}
+
+function close(tl, rec) {
+  rec.end = rec.ok && rec.sync_end ? rec.sync_end : Date.now();
+  delete rec.sync_end;
+  rec.s = (rec.end - rec.start) / 1000;
+  (tl.changes = tl.changes || []).push(rec);
+  phase(tl, rec.action, rec.start, rec.ok, rec.detail);
+  return rec;
+}

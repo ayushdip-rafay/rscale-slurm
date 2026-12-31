@@ -84,6 +84,6 @@ def create_operation(ops: list[dict]) -> dict | None:
     return min(creates, key=lambda o: ts(_f(o, "created_at")) or 0)
 
 
-def collect(api, names: list[str]) -> dict[str, list[dict]]:
+def collect(api, names: list[str], limit: int = 50) -> dict[str, list[dict]]:
     """Raw operations per instance (newest first, as the API lists them)."""
-    return {n: api.operations(n) for n in names}
+    return {n: api.operations(n, limit=limit) for n in names}

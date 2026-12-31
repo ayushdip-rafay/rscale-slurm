@@ -1,5 +1,7 @@
 """A tiny in-memory stand-in for the console's Slurm API, for offline end-to-end checks of the suite.
-Clusters go PROVISIONING -> RUNNING after `ready_polls` GETs; operations carry step timestamps."""
+Clusters go PROVISIONING -> RUNNING after `ready_polls` GETs; operations carry step timestamps.
+Like the real service, a ticketed change on a cluster with an operation in flight is refused busy (409);
+user changes and node drain/resume are synchronous."""
 from __future__ import annotations
 
 import json
@@ -18,9 +20,10 @@ def iso(dt: datetime) -> str:
 
 
 class State:
-    def __init__(self, nodes: int = 40, ready_polls: int = 2, api_key: str = "test-key"):
-        self.nodes, self.ready_polls, self.api_key = nodes, ready_polls, api_key
+    def __init__(self, nodes: int = 40, ready_polls: int = 2, api_key: str = "test-key", sync_polls: int = 1):
+        self.nodes, self.ready_polls, self.api_key, self.sync_polls = nodes, ready_polls, api_key, sync_polls
         self.clusters: dict[str, dict] = {}
+        self.applies: list[dict] = []        # declarative applies on existing clusters (S6 bulk users)
         self.lock = threading.Lock()
 
     def free(self) -> int:
@@ -59,16 +62,27 @@ def make_handler(state: State):
             body = json.loads(self.rfile.read(n) or b"null") if n else None
             with state.lock:
                 if not parts and method == "GET":
-                    items = [{"metadata": {"name": k}} for k in state.clusters]
+                    items = [{"metadata": {"name": k}, "status": {"workload_status": c["status"]}} for k, c in state.clusters.items()]
                     return self.send(200, {"items": items, "metadata": {"count": len(items)}})
                 if not parts and method == "POST":
                     name = body["metadata"]["name"]
                     want = sum(g["node_count"] for g in body["spec"]["node_groups"])
+                    if name in state.clusters and "fail-on-exists=true" not in self.path:
+                        # Declarative apply on an existing cluster: one UPDATE operation for the whole diff.
+                        c = state.clusters[name]
+                        if c["ops"] and c["ops"][0]["state"] == "IN_PROGRESS":
+                            return self.send(409, {"message": "an operation is already in progress on this cluster"})
+                        users = {u["username"] for u in body["spec"].get("users") or []}
+                        state.applies.append({"name": name, "users": len(users)})
+                        c["users"], c["nodes"], c["spec"], c["polls"] = users, want, body["spec"], 0
+                        state.op(c, "UPDATE")
+                        return self.send(200, {"metadata": {"name": name}})
                     if name in state.clusters:
                         return self.send(409, {"message": "exists"})
                     if want > state.free():
                         return self.send(412, {"message": "INSUFFICIENT_NODES"})
-                    c = {"status": "PROVISIONING", "nodes": want, "polls": 0, "ops": []}
+                    c = {"status": "PROVISIONING", "nodes": want, "polls": 0, "ops": [], "users": {u["username"] for u in body["spec"].get("users") or []}, "drained": set(), "user_reads": {},
+                         "spec": body["spec"]}
                     state.op(c, "CREATE")
                     state.clusters[name] = c
                     return self.send(201, {"metadata": {"name": name}})
@@ -87,12 +101,16 @@ def make_handler(state: State):
                         op["state"], op["ended_at"] = "SUCCEEDED", iso(datetime.now(timezone.utc))
                         c["status"] = {"STOP": "STOPPED"}.get(op["type"], "RUNNING")
                 if len(parts) == 1 and method == "GET":
-                    return self.send(200, {"metadata": {"name": name}, "status": {"workload_status": c["status"], "status_detail": ""}})
+                    return self.send(200, {"metadata": {"name": name}, "spec": c["spec"],
+                                           "status": {"workload_status": c["status"], "status_detail": ""}})
                 if len(parts) == 1 and method == "DELETE":
                     del state.clusters[name]
                     return self.send(200, {})
                 if parts[1] == "operations":
                     return self.send(200, {"items": [{k: v for k, v in o.items() if k != "polls"} for o in c["ops"]]})
+                busy = c["ops"] and c["ops"][0]["state"] == "IN_PROGRESS"
+                if method == "POST" and parts[1] in ("nodesets", "stop", "start", "update-image") and busy:
+                    return self.send(409, {"message": "an operation is already in progress on this cluster"})
                 if parts[1] == "nodesets" and method == "POST":
                     c["nodes"], c["polls"] = body["node_count"], 0
                     state.op(c, "UPDATE")
@@ -102,6 +120,34 @@ def make_handler(state: State):
                     c["status"] = "STOPPING" if parts[1] == "stop" else "PROVISIONING"
                     state.op(c, parts[1].upper())
                     return self.send(200, {})
+                if parts[1] == "update-image" and method == "POST":
+                    c["polls"] = 0
+                    state.op(c, "UPDATE_IMAGE")
+                    return self.send(200, {})
+                if parts[1] == "access-info" and method == "GET":
+                    return self.send(200, {"access_info": {"ssh_endpoint": "127.0.0.1:2222", "ssh_host_key": "ssh-ed25519 X"}})
+                if parts[1] == "users":
+                    if method == "GET":
+                        # A user shows synced once the cluster has been read sync_polls times since it was added.
+                        items = []
+                        for u in sorted(c["users"]):
+                            c["user_reads"][u] = c["user_reads"].get(u, 0) + 1
+                            items.append({"username": u, "synced": c["user_reads"][u] > state.sync_polls})
+                        return self.send(200, {"items": items})
+                    if method == "POST":
+                        c["users"].add(parts[2])
+                        return self.send(200, {})
+                    if method == "DELETE":
+                        c["users"].discard(parts[2])
+                        return self.send(200, {})
+                if parts[1] == "nodes":
+                    if method == "GET":
+                        return self.send(200, {"items": [{"node_name": f"{name}-n{i}", "node_group": "gpu",
+                                                          "state": "drain" if f"{name}-n{i}" in c["drained"] else "idle"}
+                                                         for i in range(c["nodes"])]})
+                    if method == "POST" and len(parts) == 4 and parts[3] in ("drain", "resume"):
+                        (c["drained"].add if parts[3] == "drain" else c["drained"].discard)(parts[2])
+                        return self.send(200, {})
             return self.send(404, {"message": "no route"})
 
         def do_GET(self):
