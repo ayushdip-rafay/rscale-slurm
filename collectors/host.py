@@ -35,9 +35,9 @@ class Host:
     def __init__(self, kubeconfig: str = ""):
         self.kubeconfig = os.path.expanduser(kubeconfig) if kubeconfig else ""
 
-    def kubectl(self, *args: str, check: bool = True) -> str:
+    def kubectl(self, *args: str, check: bool = True, timeout: int = 120) -> str:
         cmd = ["kubectl"] + (["--kubeconfig", self.kubeconfig] if self.kubeconfig else []) + list(args)
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         if check and r.returncode != 0:
             raise RuntimeError(f"{' '.join(cmd)}: {r.stderr.strip()[:300]}")
         return r.stdout

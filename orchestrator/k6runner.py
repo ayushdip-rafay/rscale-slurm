@@ -36,8 +36,9 @@ def k6_env(env: Env, sc: Scenario, run_id: str, step: str, repeat: int, extra: d
 
 
 def run_profile(profile: str, envvars: dict[str, str], out_dir: Path, label: str,
-                on_milestone: MilestoneHook | None = None) -> tuple[list[dict], int]:
-    """Runs k6/profiles/<profile>.js. Returns (timelines, exit code). Raw output goes to out_dir/k6/."""
+                on_milestone: MilestoneHook | None = None, records: list | None = None) -> tuple[list[dict], int]:
+    """Runs k6/profiles/<profile>.js. Returns (timelines, exit code). Raw output goes to out_dir/k6/.
+    RECORD lines (one per call, e.g. S6's user calls) are appended to `records` when given."""
     k6_dir = out_dir / "k6"
     k6_dir.mkdir(parents=True, exist_ok=True)
     script = ROOT / "k6" / "profiles" / f"{profile}.js"
@@ -51,6 +52,9 @@ def run_profile(profile: str, envvars: dict[str, str], out_dir: Path, label: str
             kind, payload = parse_line(line)
             if kind == "TIMELINE":
                 timelines.append(payload)
+            elif kind == "RECORD":
+                if records is not None:
+                    records.append(payload)
             elif kind == "MILESTONE":
                 print(f"  {payload.get('name')}: {payload.get('milestone')}", flush=True)
                 if on_milestone:
@@ -68,7 +72,7 @@ def run_profile(profile: str, envvars: dict[str, str], out_dir: Path, label: str
 
 def parse_line(line: str) -> tuple[str, dict]:
     """k6 prints console.log as `INFO[...] TIMELINE {...}  source=console`; find the tag and its JSON."""
-    for tag in ("TIMELINE", "MILESTONE"):
+    for tag in ("TIMELINE", "MILESTONE", "RECORD"):
         i = line.find(tag + " {")
         if i < 0:
             continue

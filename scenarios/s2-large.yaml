@@ -1,0 +1,25 @@
+# S2 large cluster: how create and scale-up time grow with node count, and where the 30-min operation limit bites.
+# Part A: one cluster at a time at each size (deleted, nodes freed, before the next).
+# Part B: one cluster created at scale_from nodes, then scaled up by scale_step until scale_to_max; each scale is
+#         sent only after the previous one reached RUNNING or failed. The plan's 64 nodes needs 64 free nodes on one
+#         host; 'max' uses every free node of the SKU's node class at the start (40 on scale-test-1).
+name: s2-large
+profile: large
+workload: slurm
+sizes: [1, 4, 8, 16, 32, 40]   # node counts for part A; 'max' = all free nodes
+scale_from: 8                   # part B start size (0 = skip part B)
+scale_step: 8
+scale_to_max: 40              # part B top size (a number, or 'max')
+repeats: 1                      # each size takes minutes; raise to 3 for the final numbers
+settle_s: 120
+poll_s: 10
+max_wait_s: 2100                # past the platform's 30-min limit, so the platform's own timeout shows as FAILED
+free_nodes_timeout_s: 1200
+thresholds:
+  operation_timeout_s: 1800     # the platform's operation_timeout_ms; only used for "% of op limit" in the report
+  create_success_rate_min: 1.0
+  unexpected_errors_max: 0
+  time_to_running_max_s: 1500   # every size must finish with 5 min to spare before the 30-min limit
+  scale_step_max_s: 900
+  leftovers_max: 0
+  host_restarts_max: 0
